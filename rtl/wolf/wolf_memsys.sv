@@ -131,6 +131,7 @@ module wolf_memsys
   // 0 Open Ice, 1 WWF, 2 MK3, 3 UMK3, 4 Hangtime, 5 Maximum, 6 Rampage.
   // Legacy testbenches may leave it open and retain the elaboration parameters.
   input  logic [2:0]  game_profile,
+  input  logic        wide_rom,      // mk3trlgy wide mode: second MiB of program ROM (to wolf_mem)
 
   // DMA-done interrupt line -> TMS34010 LINT1 (wolf_dma.blit_irq; P0016 semantics).
   output logic        int1,
@@ -330,7 +331,7 @@ module wolf_memsys
     .mem_req(mem_req_m), .mem_we(mem_we), .mem_addr(mem_addr),
     .mem_size(mem_size), .mem_wdata(mem_wdata),
     .mem_rdata(mem_rdata_m), .mem_ack(mem_ack_m),
-    .mem_srt(mem_srt),
+    .mem_srt(mem_srt), .wide_rom_i(wide_rom),
     .fb_we(dma_fb_we), .fb_addr(dma_fb_addr), .fb_wdata(dma_fb_wdata),
     .dma_palette(dma_palette),
     .inputs(inputs),

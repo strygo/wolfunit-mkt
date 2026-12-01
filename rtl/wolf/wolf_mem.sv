@@ -131,6 +131,9 @@ module wolf_mem
   //     non-VRAM region executes as a NORMAL access (+ a sim warning — the game
   //     never does it). Legacy hosts may leave this port unconnected (z-guarded).
   input  logic        mem_srt,
+  // mk3trlgy wide mode: a second MiB of program ROM at 0xFF000000-0xFF7FFFFF. Legacy
+  // hosts may leave this port unconnected (z-guarded): the stock map is then unchanged.
+  input  logic        wide_rom_i,
 
   // Blitter VRAM write port (yunit_dma fb_*): writes a full 16-bit
   // {palette,pixel} local_videoram word at a PIXEL index, bypassing the
@@ -384,6 +387,7 @@ module wolf_mem
   logic        hw_cmos_write_ok = 1'b0;
   wire         nvram_ext_active = (nvram_ext_en === 1'b1);
   wire         cmos_quiesce_on = (cmos_quiesce === 1'b1);
+  wire         wide_rom = (wide_rom_i === 1'b1);
   wire         nvram_ext_write = nvram_ext_active &&
                                   (nvram_ext_wr === 1'b1) &&
                                   (nvram_ext_addr < (CMOS_WORDS * 2));
@@ -567,6 +571,8 @@ module wolf_mem
       12'h01b: region = R_CTRL;                            // 0x01B00000
       12'h02?,12'h03?,12'h04?,12'h05?,12'h06?:
                region = R_GFX;                             // 0x02000000-0x06FFFFFF (32MB)
+      12'hff0,12'hff1,12'hff2,12'hff3,12'hff4,12'hff5,12'hff6,12'hff7:
+               region = wide_rom ? R_ROM : R_NONE;         // 0xFF000000-0xFF7FFFFF (wide mode only)
       12'hff8,12'hff9,12'hffa,12'hffb,12'hffc,12'hffd,12'hffe,12'hfff:
                region = R_ROM;                             // 0xFF800000-0xFFFFFFFF
       default: region = R_NONE;
@@ -744,6 +750,13 @@ module wolf_mem
         rom_rel >= ROM_PROG_OFF && (rom_rel - ROM_PROG_OFF) < ROMW) begin
       ext_fetch = 1'b1;
       ext_base  = SDRAM_ROMB + 26'((rom_rel - ROM_PROG_OFF) << 1);
+    end
+    // mk3trlgy wide mode: the MiB below the stock program. rom_rel is negative there
+    // (0xFF80000..0xFFFFFFF), so the same sum lands on the 1 MiB of bytes just below
+    // SDRAM_ROMB: SDRAM words 0x040000-0x0BFFFF, continuous with the stock program.
+    if (region == R_ROM && !we_q && wide_rom && rom_rel[27:19] == 9'h1ff) begin
+      ext_fetch = 1'b1;
+      ext_base  = SDRAM_ROMB + 26'(rom_rel << 1);
     end
   `endif
   end

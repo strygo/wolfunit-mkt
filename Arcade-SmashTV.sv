@@ -294,6 +294,14 @@ localparam logic [2:0] DEFAULT_GAME_PROFILE = 3'd6;
 localparam logic [2:0] DEFAULT_GAME_PROFILE = 3'd3;
 `endif
 reg   [2:0] game_profile = DEFAULT_GAME_PROFILE;
+// mk3trlgy wide mode: bit 0 of the profile download's SECOND byte. Stock launchers send
+// one byte, so it stays 0 for them. Master core only.
+reg         wide_mode = 1'b0;
+`ifdef WOLF_MASTER
+wire        wide_active = wide_mode;
+`else
+wire        wide_active = 1'b0;
+`endif
 `ifdef WOLF_MASTER
 wire  [2:0] active_game_profile = game_profile;
 `else
@@ -505,9 +513,11 @@ arcade_video #(.WIDTH(512), .DW(24)) arcade_video
 //   deterministic on-chip interleave reproducing sim/make_maindata_hex.py EXACTLY
 //   (mame-gospel midwunit.cpp:877-879, ROM_LOAD16_BYTE even/odd). No MRA interleave map.
 ////////////////////////////////////////////////////////////////////////////////
-localparam [24:0] DL_ROMHI_BASE = 25'h080000;  // u63 (high lane) block start (download byte)
-localparam [24:0] DL_END        = 25'h100000;  // total download size (2 x 0x80000)
-localparam [24:0] ROMW_BASE_DL  = 25'h0C0000;  // SDRAM word base for the program ROM
+// mk3trlgy wide mode: two 1 MiB EPROMs, 34010 words from 0xFF000000, at SDRAM words
+// 0x040000-0x13FFFF. The upper MiB lies where the stock program does.
+wire [24:0] DL_ROMHI_BASE = wide_active ? 25'h100000 : 25'h080000;  // u63 (high lane) block start (download byte)
+wire [24:0] DL_END        = wide_active ? 25'h200000 : 25'h100000;  // total download size
+wire [24:0] ROMW_BASE_DL  = wide_active ? 25'h040000 : 25'h0C0000;  // SDRAM word base for the program ROM
 
 wire rom_download = ioctl_download & (ioctl_index == 0);
 wire dl_is_romlo  = (ioctl_addr <  DL_ROMHI_BASE);                            // u54 -> low
@@ -576,7 +586,7 @@ localparam bit GAME_MK3_GFX_LAYOUT = 1'b1;
 localparam bit GAME_MK3_GFX_LAYOUT = 1'b0;
 `endif
 wolf_gfx_interleave #(.MK3_LAYOUT(GAME_MK3_GFX_LAYOUT)) u_gfxinterleave
-	(.mk3_layout_i(active_game_profile == 3'd2),
+	(.mk3_layout_i(active_game_profile == 3'd2), .wide_i(wide_active),
 	 .lin_addr(ioctl_addr[24:0]), .dest_addr(gfx_dest_addr));
 
 // FIFO extracted to rtl/wolf/wolf_gfxdl_fifo.sv (simulable seam). The first cut's
@@ -853,6 +863,12 @@ always @(posedge clk_sys) begin sdram_por_m <= ~locked; sdram_por <= sdram_por_m
 
 always @(posedge clk_sys) begin
 	if (sdram_por)
+		wide_mode <= 1'b0;
+	else if (profile_download && ioctl_wr && (ioctl_addr == 0))
+		wide_mode <= 1'b0;                     // every launcher starts stock
+	else if (profile_download && ioctl_wr && (ioctl_addr == 1))
+		wide_mode <= ioctl_dout[0];
+	if (sdram_por)
 		game_profile <= DEFAULT_GAME_PROFILE;
 	else if (profile_download && ioctl_wr && (ioctl_addr == 0)) begin
 		case (ioctl_dout[2:0])
@@ -1125,6 +1141,7 @@ wolf_top #(
 	.inputs(inputs),
 	.status(status),
 	.game_profile(active_game_profile),
+	.wide_rom(wide_active),
 	.nvram_busy(nvram_busy),
 	.nvram_ext_en(nvram_ext_en),
 	.nvram_ext_wr(nvram_ext_wr),

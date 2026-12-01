@@ -61,6 +61,7 @@ module wolf_top
   input  logic [63:0] inputs,     // {DSW, IN2, IN1, IN0}, active-low
   input  logic [31:0] status,     // OSD menu status (bit 7 = CRT geometry enable, etc.)
   input  logic [2:0]  game_profile, // MRA index-3 runtime Wolf game selector
+  input  logic        wide_rom,     // mk3trlgy wide mode: second MiB of program ROM (to wolf_mem)
 
   // MiSTer index-4 persistence side port for the 48 KiB Wolf CMOS image.
   input  logic        nvram_busy,
@@ -466,7 +467,7 @@ module wolf_top
     .src_req(src_req), .src_addr(src_addr), .src_active(src_active),
     .src_stream(src_stream),
     .src_data(src_data), .src_ack(src_ack),
-    .inputs(inputs), .game_profile(game_profile), .int1(int1),
+    .inputs(inputs), .game_profile(game_profile), .wide_rom(wide_rom), .int1(int1),
     // DCS sound: audio DATA/DAC/ADSP-2105 execution is still DEFERRED (separate project,
     // D:/deck/fpga/umk3/dcs-core) but the host-visible STATUS-LATCH half of io_r case4 is now a
     // faithful DYNAMIC model (wolf_dcs_stub.sv, instantiated above as u_dcs_stub) instead of a

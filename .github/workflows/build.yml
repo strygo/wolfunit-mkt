@@ -49,8 +49,8 @@ jobs:
           IMAGE: ${{ inputs.image }}
         run: |
           docker run --rm --platform linux/amd64 --network host \
-            -v "$PWD":/core "$IMAGE" \
-            bash /core/ci/build.sh "$MACROS" "$OUTNAME" "$SEED"
+            --entrypoint /bin/bash -v "$PWD":/core "$IMAGE" \
+            /core/ci/build.sh "$MACROS" "$OUTNAME" "$SEED"
       - uses: actions/upload-artifact@v4
         if: always()
         with:

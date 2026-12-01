@@ -18,11 +18,14 @@ export SV2V="$ROOT/ci_tools/sv2v-Linux/sv2v"
 {
   echo "quartus: $("$QBIN/quartus_sh" --version | tr '\n' ' ')"
   echo "sv2v: $("$SV2V" --version) sha256 $(sha256sum "$SV2V" | cut -d' ' -f1)"
-  echo "source: $(git -C "$ROOT" rev-parse HEAD 2>/dev/null || echo unknown)"
+  echo "source: ${SOURCE_COMMIT:-unknown}"
   echo "macros: $MACROS"; echo "outname: $OUTNAME"
 } | tee "$OUT/identity.txt"
 
-sed -i 's/\r$//' quartus/*.sh
+sed -i 's/\r$//' quartus/*.sh Arcade-SmashTV.qsf
+# The input-hash step lists the author's unpublished test files under its default profile;
+# any other profile name hashes the core's own sources only.
+[ -f quartus/hw_build_profile ] || echo ci > quartus/hw_build_profile
 grep -q '^QBIN=/c/intelFPGA_lite/17.0/quartus/bin64$' quartus/build_hw.sh || { echo "FATAL: build_hw.sh is not as expected" >&2; exit 3; }
 sed -i 's|^QBIN=/c/intelFPGA_lite/17.0/quartus/bin64$|QBIN="${QBIN:?}"|' quartus/build_hw.sh
 if [ -n "$SEED" ]; then

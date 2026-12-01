@@ -49,6 +49,7 @@ jobs:
           IMAGE: ${{ inputs.image }}
         run: |
           docker run --rm --platform linux/amd64 --network host \
+            -e SOURCE_COMMIT="$GITHUB_SHA" \
             --entrypoint /bin/bash -v "$PWD":/core "$IMAGE" \
             /core/ci/build.sh "$MACROS" "$OUTNAME" "$SEED"
       - uses: actions/upload-artifact@v4

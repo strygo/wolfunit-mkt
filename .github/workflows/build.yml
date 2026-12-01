@@ -1,0 +1,53 @@
+name: Build Wolf Unit core
+
+on:
+  workflow_dispatch:
+    inputs:
+      macros:
+        description: Verilog macros (the release set by default)
+        required: false
+        default: "WOLF_MASTER=1,CRT_ADJUST=1,USE_DDR3_GFX=1,USE_DDR3_VRAM=1"
+      outname:
+        description: Output name (no extension)
+        required: false
+        default: "wolfunit"
+      seed:
+        description: Fitter seed (empty = the project's own)
+        required: false
+        default: ""
+      image:
+        description: Quartus container image
+        required: false
+        default: "jotego/jtcore20"
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 300
+    steps:
+      - uses: actions/checkout@v4
+      - name: sv2v (pinned release)
+        run: |
+          mkdir -p ci_tools && cd ci_tools
+          curl -fsSL -o sv2v-Linux.zip https://github.com/zachjs/sv2v/releases/download/v0.0.13/sv2v-Linux.zip
+          sha256sum sv2v-Linux.zip
+          unzip -q sv2v-Linux.zip
+          chmod +x sv2v-Linux/sv2v
+          sv2v-Linux/sv2v --version
+      - name: Build in the Quartus container
+        env:
+          MACROS: ${{ inputs.macros }}
+          OUTNAME: ${{ inputs.outname }}
+          SEED: ${{ inputs.seed }}
+          IMAGE: ${{ inputs.image }}
+        run: |
+          docker run --rm --platform linux/amd64 --network host \
+            -v "$PWD":/core "$IMAGE" \
+            bash /core/ci/build.sh "$MACROS" "$OUTNAME" "$SEED"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: wolfunit-${{ inputs.outname }}-${{ github.run_id }}
+          path: ci_results
+          retention-days: 30
+          if-no-files-found: warn

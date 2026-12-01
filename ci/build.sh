@@ -28,6 +28,10 @@ sed -i 's/\r$//' quartus/*.sh Arcade-SmashTV.qsf
 [ -f quartus/hw_build_profile ] || echo ci > quartus/hw_build_profile
 grep -q '^QBIN=/c/intelFPGA_lite/17.0/quartus/bin64$' quartus/build_hw.sh || { echo "FATAL: build_hw.sh is not as expected" >&2; exit 3; }
 sed -i 's|^QBIN=/c/intelFPGA_lite/17.0/quartus/bin64$|QBIN="${QBIN:?}"|' quartus/build_hw.sh
+# The MiSTer framework picks its PLL file list by Quartus major version and ships lists for
+# 13 and 17 only. Under a newer Quartus, use the list for 17 (the same PLL files).
+QMAJOR="$("$QBIN/quartus_sh" --version | grep -oE 'Version [0-9]+' | head -1 | grep -oE '[0-9]+')"
+[ -f "sys/pll_q$QMAJOR.qip" ] || { cp sys/pll_q17.qip "sys/pll_q$QMAJOR.qip"; echo "pll list: pll_q17.qip used as pll_q$QMAJOR.qip" | tee -a "$OUT/identity.txt"; }
 if [ -n "$SEED" ]; then
   grep -q '^set_global_assignment -name SEED ' Arcade-SmashTV.qsf || { echo "FATAL: no SEED line" >&2; exit 3; }
   sed -i -E "s/^(set_global_assignment -name SEED )[0-9]+/\1$SEED/" Arcade-SmashTV.qsf

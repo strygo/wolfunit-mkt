@@ -62,6 +62,7 @@ module wolf_top
   input  logic [31:0] status,     // OSD menu status (bit 7 = CRT geometry enable, etc.)
   input  logic [2:0]  game_profile, // MRA index-3 runtime Wolf game selector
   input  logic        wide_rom,     // mk3trlgy wide mode: second MiB of program ROM (to wolf_mem)
+  input  logic        gfx64,        // 64 MiB graphics (to wolf_dma and wolf_gfx_ddr_top)
 
   // MiSTer index-4 persistence side port for the 48 KiB Wolf CMOS image.
   input  logic        nvram_busy,
@@ -104,7 +105,7 @@ module wolf_top
   // dropped in the PLL-lock->download idle gap and gated the write path off; see
   // wolf_gfx_ddr_top.sv header). Unused/tied off when USE_DDR3_GFX is undefined.
   input  logic        gfx_dl_wr,
-  input  logic [24:0] gfx_dl_addr,
+  input  logic [25:0] gfx_dl_addr,
   input  logic [7:0]  gfx_dl_data,
   output logic        gfx_dl_ack,
   output logic        gfx_dl_idle,
@@ -467,7 +468,7 @@ module wolf_top
     .src_req(src_req), .src_addr(src_addr), .src_active(src_active),
     .src_stream(src_stream),
     .src_data(src_data), .src_ack(src_ack),
-    .inputs(inputs), .game_profile(game_profile), .wide_rom(wide_rom), .int1(int1),
+    .inputs(inputs), .game_profile(game_profile), .wide_rom(wide_rom), .gfx64(gfx64), .int1(int1),
     // DCS sound: audio DATA/DAC/ADSP-2105 execution is still DEFERRED (separate project,
     // D:/deck/fpga/umk3/dcs-core) but the host-visible STATUS-LATCH half of io_r case4 is now a
     // faithful DYNAMIC model (wolf_dcs_stub.sv, instantiated above as u_dcs_stub) instead of a
@@ -787,7 +788,7 @@ module wolf_top
     .src_data(src_data), .src_ack(src_ack), .dcs_safe(gfx_dcs_safe),
     .cg_req(cgfx_rd & ~cgfx_is_rom), .cg_addr(cgfx_addr), .cg_data(gfx_cgfx_data), .cg_ack(gfx_cgfx_ack),
     .dl_wr(gfx_dl_wr), .dl_addr(gfx_dl_addr), .dl_data(gfx_dl_data), .dl_ack(gfx_dl_ack),
-    .dl_idle(gfx_dl_idle),
+    .dl_idle(gfx_dl_idle), .gfx64_i(gfx64),
     .dbg_wbeats(dbg_gfx_wbeats), .dbg_srd(dbg_gfx_srd), .dbg_cgrd(dbg_gfx_cgrd),
     .ddram_addr(gfx_ddram_addr), .ddram_burstcnt(gfx_ddram_bc),
     .ddram_rd(gfx_ddram_rd), .ddram_we(gfx_ddram_we),

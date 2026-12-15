@@ -132,6 +132,7 @@ module wolf_memsys
   // Legacy testbenches may leave it open and retain the elaboration parameters.
   input  logic [2:0]  game_profile,
   input  logic        wide_rom,      // mk3trlgy wide mode: second MiB of program ROM (to wolf_mem)
+  input  logic        gfx64,         // 64 MiB graphics (to wolf_dma)
 
   // DMA-done interrupt line -> TMS34010 LINT1 (wolf_dma.blit_irq; P0016 semantics).
   output logic        int1,
@@ -393,6 +394,7 @@ module wolf_memsys
     .DRAIN_QUEUED_ON_STOP(1'b1)
   ) u_dma (
     .clk(clk), .rst(rst),
+    .gfx64_i(gfx64),
     .reg_we(dma_reg_we), .reg_addr(dma_reg_addr),
     .reg_wdata(dma_reg_wdata), .reg_rdata(dma_reg_rdata),
     .src_req(src_req), .src_addr(src_addr), .src_active(src_active),

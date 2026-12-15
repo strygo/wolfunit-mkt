@@ -268,7 +268,8 @@ wire        forced_scandoubler;
 wire [21:0] gamma_bus;
 wire        direct_video;
 
-wire [24:0] ioctl_addr;
+wire [26:0] ioctl_addr_hps;                    // hps_io's whole address
+wire [24:0] ioctl_addr = ioctl_addr_hps[24:0];
 wire  [7:0] ioctl_dout;
 wire        ioctl_wr;
 wire        ioctl_download;
@@ -297,10 +298,15 @@ reg   [2:0] game_profile = DEFAULT_GAME_PROFILE;
 // mk3trlgy wide mode: bit 0 of the profile download's SECOND byte. Stock launchers send
 // one byte, so it stays 0 for them. Master core only.
 reg         wide_mode = 1'b0;
+// 64 MiB graphics: bit 1 of the same byte. The blitter, the graphics store and the loader use one more
+// address bit; the upper 32 MiB lies in its own DDR3 window. Stock launchers leave it 0.
+reg         gfx64_mode = 1'b0;
 `ifdef WOLF_MASTER
 wire        wide_active = wide_mode;
+wire        gfx64_active = gfx64_mode;
 `else
 wire        wide_active = 1'b0;
+wire        gfx64_active = 1'b0;
 `endif
 `ifdef WOLF_MASTER
 wire  [2:0] active_game_profile = game_profile;
@@ -328,7 +334,7 @@ hps_io #(.CONF_STR(CONF_STR)) hps_io
 	.gamma_bus(gamma_bus),
 	.direct_video(direct_video),
 
-	.ioctl_addr(ioctl_addr),
+	.ioctl_addr(ioctl_addr_hps),
 	.ioctl_dout(ioctl_dout),
 	.ioctl_wr(ioctl_wr),
 	.ioctl_wait(combined_ioctl_wait), // SDRAM (index0) OR gfx-DDR3 (index1) FIFO backpressure
@@ -579,7 +585,7 @@ wire [31:0] dl_diag = {dl_rst_during, 11'b0, dl_ytwr_cnt[19:0]};
 // wasn't built with USE_DDR3_GFX -- gfx_dl_ack simply never pulses in that config.
 ////////////////////////////////////////////////////////////////////////////////
 wire gfx_download = ioctl_download & (ioctl_index == 1);
-wire [24:0] gfx_dest_addr;
+wire [25:0] gfx_dest_addr;
 `ifdef MK3
 localparam bit GAME_MK3_GFX_LAYOUT = 1'b1;
 `else
@@ -587,20 +593,20 @@ localparam bit GAME_MK3_GFX_LAYOUT = 1'b0;
 `endif
 wolf_gfx_interleave #(.MK3_LAYOUT(GAME_MK3_GFX_LAYOUT)) u_gfxinterleave
 	(.mk3_layout_i(active_game_profile == 3'd2), .wide_i(wide_active),
-	 .lin_addr(ioctl_addr[24:0]), .dest_addr(gfx_dest_addr));
+	 .lin_addr({gfx64_active & ioctl_addr_hps[25], ioctl_addr[24:0]}), .dest_addr(gfx_dest_addr));
 
 // FIFO extracted to rtl/wolf/wolf_gfxdl_fifo.sv (simulable seam). The first cut's
 // gfx_dl_active phase latch is GONE — it dropped in the PLL-lock->download idle gap
 // (before the HPS sent a single byte) and gated wolf_gfx_ddr_top's write side off; the
 // gfx DDR3 block now arbitrates write-vs-read per transaction with no phase input at all.
 wire        gfxdl_dl_wr;
-wire [24:0] gfxdl_dl_addr;
+wire [25:0] gfxdl_dl_addr;
 wire [7:0]  gfxdl_dl_data;
 wire        gfx_dl_ack;
 wire        gfx_fifo_idle;
 wire        gfx_writer_idle;
 wire [25:0] gfx_push_cnt;
-wolf_gfxdl_fifo u_gfxdlfifo (
+wolf_gfxdl_fifo #(.ADDR_W(26)) u_gfxdlfifo (
 	.clk(clk_sys), .sdram_por(sdram_por),
 	.push(gfx_download & ioctl_wr), .push_addr(gfx_dest_addr), .push_data(ioctl_dout[7:0]),
 	.wait_o(gfxdl_wait), .idle_o(gfx_fifo_idle),
@@ -863,11 +869,11 @@ always @(posedge clk_sys) begin sdram_por_m <= ~locked; sdram_por <= sdram_por_m
 
 always @(posedge clk_sys) begin
 	if (sdram_por)
-		wide_mode <= 1'b0;
+		{gfx64_mode, wide_mode} <= 2'b00;
 	else if (profile_download && ioctl_wr && (ioctl_addr == 0))
-		wide_mode <= 1'b0;                     // every launcher starts stock
+		{gfx64_mode, wide_mode} <= 2'b00;     // every launcher starts stock
 	else if (profile_download && ioctl_wr && (ioctl_addr == 1))
-		wide_mode <= ioctl_dout[0];
+		{gfx64_mode, wide_mode} <= ioctl_dout[1:0];
 	if (sdram_por)
 		game_profile <= DEFAULT_GAME_PROFILE;
 	else if (profile_download && ioctl_wr && (ioctl_addr == 0)) begin
@@ -1142,6 +1148,7 @@ wolf_top #(
 	.status(status),
 	.game_profile(active_game_profile),
 	.wide_rom(wide_active),
+	.gfx64(gfx64_active),
 	.nvram_busy(nvram_busy),
 	.nvram_ext_en(nvram_ext_en),
 	.nvram_ext_wr(nvram_ext_wr),

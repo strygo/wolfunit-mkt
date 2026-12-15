@@ -14,31 +14,32 @@
 `default_nettype none
 module wolf_gfxdl_fifo #(
     parameter int AW  = 9,      // 512-deep
-    parameter int HWM = 256
+    parameter int HWM = 256,
+    parameter int ADDR_W = 25   // 26 for the 64 MiB graphics download
 )(
     input  logic        clk,
     input  logic        sdram_por,
 
     // push side (ioctl stream, dest_addr already interleave-transformed)
     input  logic        push,          // gfx_download & ioctl_wr
-    input  logic [24:0] push_addr,
+    input  logic [ADDR_W-1:0] push_addr,
     input  logic [7:0]  push_data,
     output logic        wait_o,        // -> ioctl_wait (HWM backpressure)
     output logic        idle_o,        // FIFO empty and no held downstream byte
 
     // drain side (wolf_top gfx_dl_* handshake: hold wr until ack)
     output logic        dl_wr,
-    output logic [24:0] dl_addr,
+    output logic [ADDR_W-1:0] dl_addr,
     output logic [7:0]  dl_data,
     input  logic        dl_ack,
 
     // observability: total bytes accepted (full umk3 gfx download = 0x1400000)
     output logic [25:0] dbg_pushes
 );
-    reg  [32:0] fifo [0:(1<<AW)-1];    // {dest_addr[24:0], data[7:0]}
+    reg  [ADDR_W+7:0] fifo [0:(1<<AW)-1];    // {dest_addr, data[7:0]}
     reg  [AW:0] wp, rp;
     reg         hold;
-    reg [24:0]  addr_r;
+    reg [ADDR_W-1:0] addr_r;
     reg [7:0]   data_r;
     wire [AW:0] occ   = wp - rp;
     wire        full  = (occ == (1 << AW));

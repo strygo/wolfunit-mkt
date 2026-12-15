@@ -21,8 +21,8 @@ module wolf_gfx_interleave #(
 ) (
     input  logic        mk3_layout_i, // runtime master-core profile; may be left open by legacy TBs
     input  logic        wide_i,       // mk3trlgy wide mode: 32 chips, group n at n * 4 MiB (open = off)
-    input  logic [24:0] lin_addr,     // 0..0x13FFFFF (20 chips x 1MB, MRA part order)
-    output logic [24:0] dest_addr     // byte address in the 32MB gfx region
+    input  logic [25:0] lin_addr,     // 0..0x13FFFFF (20 chips x 1MB, MRA part order); bit 25: 64 MiB graphics
+    output logic [25:0] dest_addr     // byte address in the gfx region (32 MiB, or 64 MiB in the wide layout)
 );
     wire [4:0] chip_index = lin_addr[24:20];
     wire [19:0] chip_off  = lin_addr[19:0];
@@ -58,9 +58,10 @@ module wolf_gfx_interleave #(
     end
 
     // mk3trlgy wide mode: every one of the eight 4 MiB groups is loaded, in address order.
-    wire [24:0] wide_dest = {group, chip_off, lane};
+    // 64 MiB graphics: lin_addr[25] is the group's fourth bit (groups 8 to 15), 0 unless the flag is on.
+    wire [25:0] wide_dest = {lin_addr[25], group, chip_off, lane};
     assign dest_addr = (wide_i === 1'b1) ? wide_dest
-                     : (use_mk3_layout && (lin_addr >= 25'h1000000))
-                     ? mk3_tail_dest : normal_dest;
+                     : {1'b0, (use_mk3_layout && (lin_addr[24:0] >= 25'h1000000))
+                     ? mk3_tail_dest : normal_dest};
 endmodule
 `default_nettype wire

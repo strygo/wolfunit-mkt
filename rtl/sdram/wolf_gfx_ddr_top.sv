@@ -97,7 +97,11 @@ module wolf_gfx_ddr_top #(
 
     // boot-copy byte-granular write port (already interleave-transformed by the caller)
     input  logic         dl_wr,
-    input  logic [24:0]  dl_addr,      // linear BYTE address into the gfx ROM (0..0x1FFFFFF)
+    input  logic [25:0]  dl_addr,      // linear BYTE address into the gfx ROM (0..0x3FFFFFF with gfx64_i)
+    // 64 MiB graphics: bit 25 of the blitter's and the download's byte addresses is used, and the upper
+    // 32 MiB lies in its own DDR3 window (ddr_beat below). Open (z) or 0 = the 32 MiB store, the same
+    // reads and writes at the same places. The processor's window stays 32 MiB either way.
+    input  logic         gfx64_i,
     input  logic [7:0]   dl_data,
     output logic         dl_ack,       // pulses once dl_data has been accepted
     output logic         dl_idle,      // combine buffer and DDR owner fully drained
@@ -133,6 +137,21 @@ module wolf_gfx_ddr_top #(
 
     logic        tst_rd_req, tst_wr_req;
     logic [25:0] tst_addr;
+    // 64 MiB graphics: a line (beat) index is 23 bits. With gfx64_i off, bit 22 of every index is 0:
+    // the inputs' bit 25 is masked and beat_inc carries into it only when on.
+    wire        gfx64_on = (gfx64_i === 1'b1);
+    wire [25:0] src_a = {gfx64_on & src_addr[25], src_addr[24:0]};
+    wire [25:0] cg_a  = {1'b0, cg_addr[24:0]};
+    wire [25:0] dl_a  = {gfx64_on & dl_addr[25], dl_addr[24:0]};
+    function automatic logic [22:0] beat_inc(input logic [22:0] b, input logic on);
+        beat_inc = {on & (b[22] ^ (&b[21:0])), b[21:0] + 22'd1};
+    endfunction
+    // A line's DDR3 beat from GFX_DDR_BASE: the lower 32 MiB in place, the upper 32 MiB 0x800000 beats
+    // (64 MiB) above (bytes 0x38000000-0x39FFFFFF at the default base), clear of the sound store
+    // (0x36000000-0x367FFFFF) and the CRT frame store (from 0x36800000).
+    function automatic logic [25:0] ddr_beat(input logic [22:0] b);
+        ddr_beat = {2'd0, b[22], 1'b0, b[21:0]};
+    endfunction
     logic [63:0] tst_wdata;
     logic [ 7:0] tst_burstcnt;
     logic [63:0] tst_rdata;
@@ -155,18 +174,18 @@ module wolf_gfx_ddr_top #(
     // wc_* — safe: the only reset that can hit mid-download is sdram_por (full restart).
     localparam [7:0] WFLUSH_IDLE = 8'd64;
     logic        wc_valid;
-    logic [21:0] wc_beat;      // beat index = dl_addr[24:3]
+    logic [22:0] wc_beat;      // beat index = dl_addr[24:3]
     logic [7:0]  wc_mask;      // which lanes hold fresh download bytes
     logic [63:0] wc_data;
     logic [7:0]  widle_cnt;
-    wire  [21:0] dl_beat  = dl_addr[24:3];
+    wire  [22:0] dl_beat  = dl_a[25:3];
     wire         wc_same  = wc_valid && (dl_beat == wc_beat);
     logic        wr_taking;    // comb, from owner: latching wc_* THIS cycle
     wire         wflush_req = wc_valid &&
                               ((dl_wr && !dl_ack && !wc_same) || (widle_cnt >= WFLUSH_IDLE));
     always_ff @(posedge clk) begin
         if (sdram_por) begin
-            wc_valid <= 1'b0; wc_beat <= 22'd0; wc_mask <= 8'd0; wc_data <= 64'd0;
+            wc_valid <= 1'b0; wc_beat <= 23'd0; wc_mask <= 8'd0; wc_data <= 64'd0;
             dl_ack <= 1'b0; widle_cnt <= 8'd0; dbg_wbeats <= 26'd0;
 `ifdef DIAG_FLIP
             dbg_dl_cksum <= 32'd0;
@@ -224,9 +243,9 @@ module wolf_gfx_ddr_top #(
     // into a demand stall.
     localparam integer PF_DEPTH = 4;
     logic [PF_DEPTH-1:0] pf_valid;
-    logic [21:0] pf_tag [0:PF_DEPTH-1];
+    logic [22:0] pf_tag [0:PF_DEPTH-1];
     logic [63:0] pf_data [0:PF_DEPTH-1];
-    logic [21:0] pf_target;
+    logic [22:0] pf_target;
     logic [2:0]  pf_left;
     logic [2:0]  pf_goal;
     // Keep the DMA and CPU demand lines independent.  Open Ice reads graphics
@@ -236,10 +255,10 @@ module wolf_gfx_ddr_top #(
     // The physical transaction shape is unchanged: both caches are still
     // filled by one cabinet-proven 8-byte Avalon read.
     logic        src_line_valid;
-    logic [21:0] src_line_tag;        // byte_addr[24:3] (one beat)
+    logic [22:0] src_line_tag;        // byte_addr[24:3] (one beat)
     logic [63:0] src_line_data;       // 1 beat
     logic        cg_line_valid;
-    logic [21:0] cg_line_tag;
+    logic [22:0] cg_line_tag;
     logic [63:0] cg_line_data;
 
     // Sprite-heavy Wolf scenes repeatedly revisit the same compressed source
@@ -249,7 +268,7 @@ module wolf_gfx_ddr_top #(
     // off the live byte-serve path and leaving the external transaction shape
     // untouched.
     localparam integer L2_IW = $clog2(L2_LINES);
-    localparam integer L2_TW = 22 - L2_IW;
+    localparam integer L2_TW = 23 - L2_IW;
     (* ramstyle = "no_rw_check, M10K" *) logic [63:0] l2_data [0:L2_LINES-1];
     (* ramstyle = "no_rw_check, M10K" *) logic [L2_TW-1:0] l2_tag [0:L2_LINES-1];
     // A resettable 4096-bit valid vector costs thousands of placement-heavy
@@ -261,14 +280,14 @@ module wolf_gfx_ddr_top #(
     logic [63:0] l2_data_q;
     logic [L2_TW-1:0] l2_tag_q;
     logic l2_valid_q;
-    logic [21:0] l2_line_q;
+    logic [22:0] l2_line_q;
     logic [L2_IW-1:0] l2_init_idx;
     logic l2_init_done;
     logic l2_valid_we, l2_valid_wdata;
     logic [L2_IW-1:0] l2_valid_waddr;
     logic [31:0] l2_hits, l2_fills;
 
-    wire src_hit = src_line_valid && (src_addr[24:3] == src_line_tag);
+    wire src_hit = src_line_valid && (src_a[25:3] == src_line_tag);
     logic        src_pf_hit;
     logic [1:0]  src_pf_slot_w;
     logic [63:0] src_pf_data_w;
@@ -277,14 +296,14 @@ module wolf_gfx_ddr_top #(
         src_pf_slot_w = 2'd0;
         src_pf_data_w = 64'd0;
         for (int p = 0; p < PF_DEPTH; p++) begin
-            if (pf_valid[p] && (src_addr[24:3] == pf_tag[p])) begin
+            if (pf_valid[p] && (src_a[25:3] == pf_tag[p])) begin
                 src_pf_hit = 1'b1;
                 src_pf_slot_w = p[1:0];
                 src_pf_data_w = pf_data[p];
             end
         end
     end
-    wire cg_hit  = cg_line_valid && (cg_addr[24:3] == cg_line_tag);
+    wire cg_hit  = cg_line_valid && (cg_a[25:3] == cg_line_tag);
 
     // TIMING (why the serve path is PIPELINED): packing tag-compare + the 256-bit 32:1
     // byte mux + ack into ONE cycle regressed the build's worst setup slack from -0.765ns
@@ -294,7 +313,7 @@ module wolf_gfx_ddr_top #(
     // one cycle per hit (3-cycle turnaround, still ~10x the round trip) — both consumers
     // tolerate arbitrary latency by construction.
     logic        src_hit_q, cg_hit_q;    // stage-1: hit registered
-    logic [24:0] src_qaddr, cg_qaddr;    // stage-1: WHICH address was sampled — the serve
+    logic [25:0] src_qaddr, cg_qaddr;    // stage-1: WHICH address was sampled — the serve
                                          // guard must match the LIVE address, not just see
                                          // "a hit": consecutive addresses share a line, so
                                          // a stale hit bit passes while byte_q still holds
@@ -314,7 +333,7 @@ module wolf_gfx_ddr_top #(
             src_pf_served <= 1'b0;
             src_pf_served_slot <= 2'd0;
             src_hit_q <= 1'b0; cg_hit_q <= 1'b0;
-            src_qaddr <= 25'd0; cg_qaddr <= 25'd0;
+            src_qaddr <= 26'd0; cg_qaddr <= 26'd0;
             src_byte_q <= 8'h00; cg_byte_q <= 8'h00;
             src_ack <= 1'b0;  cg_ack <= 1'b0;
             src_data <= 8'h00; cg_data <= 8'h00;
@@ -331,8 +350,8 @@ module wolf_gfx_ddr_top #(
             // stage 1: evaluate hit + select the byte + REMEMBER the sampled address
             src_hit_q  <= src_hit;
             cg_hit_q   <= cg_hit;
-            src_qaddr  <= src_addr[24:0];
-            cg_qaddr   <= cg_addr[24:0];
+            src_qaddr  <= src_a;
+            cg_qaddr   <= cg_a;
             src_byte_q <= src_line_data[src_addr[2:0]*8 +: 8];
             cg_byte_q  <= cg_line_data[cg_addr[2:0]*8 +: 8];
             // The cabinet-safe line is now one 64-bit beat, so the DMA's 8:1
@@ -363,7 +382,7 @@ module wolf_gfx_ddr_top #(
                 end else src_pend <= 1'b1;
             end
             if (!cg_pend && cg_req && !cg_ack && !cg_cool) begin
-                if (cg_hit && cg_hit_q && (cg_qaddr == cg_addr[24:0])) begin
+                if (cg_hit && cg_hit_q && (cg_qaddr == cg_a)) begin
                     cg_data  <= cg_byte_q;
                     cg_ack   <= 1'b1;
                     dbg_cgrd <= dbg_cgrd + 16'd1;
@@ -409,15 +428,15 @@ module wolf_gfx_ddr_top #(
     // it (line <= pf, no DDR3 round-trip), hiding the row-crossing miss latency (own-gfx-inflight,
     // ~29% of the read stall). gfx is read-only post-boot, so a speculative next-line read is safe;
     // a flush to the buffered line invalidates it (belt+braces).
-    logic [21:0] o_line;          // line being filled = byte_addr[24:3] (one beat)
-    logic [21:0] wl_beat;         // latched flush target
+    logic [22:0] o_line;          // line being filled = byte_addr[24:3] (one beat)
+    logic [22:0] wl_beat;         // latched flush target
     logic [7:0]  wl_mask;
     logic [63:0] wl_data;
     // 1-deep same-beat write forwarding (STV P1.6): the beat + full data of the LAST
     // completed flush. A new flush to the same beat merges against this and skips the
     // RMW read (whose result could be STALE inside the bridge's write-posting window).
     logic        fwd_valid;
-    logic [21:0] fwd_beat;
+    logic [22:0] fwd_beat;
     logic [63:0] fwd_data;
     // A miss is visible one cycle before src_pend/cg_pend register it.  Keep
     // speculative prefetch from stealing that demand's transaction slot.
@@ -439,7 +458,7 @@ module wolf_gfx_ddr_top #(
         pf_valid_count_w = 3'd0;
         for (int p = 0; p < PF_DEPTH; p++) begin
             if (pf_valid[p]) pf_valid_count_w = pf_valid_count_w + 3'd1;
-            if (pf_valid[p] && (src_qaddr[24:3] == pf_tag[p])) begin
+            if (pf_valid[p] && (src_qaddr[25:3] == pf_tag[p])) begin
                 pf_pend_hit_w = 1'b1;
                 pf_pend_slot_w = p[1:0];
             end
@@ -549,20 +568,20 @@ module wolf_gfx_ddr_top #(
 
     always_ff @(posedge clk) begin
         if (sdram_por) begin
-            ost <= O_IDLE; o_is_src <= 1'b0; o_done_pend <= 1'b0; o_line <= 22'd0;
-            wl_beat <= 22'd0; wl_mask <= 8'd0; wl_data <= 64'd0;
-            fwd_valid <= 1'b0; fwd_beat <= 22'd0; fwd_data <= 64'd0;
-            pf_valid <= '0; pf_target <= 22'd0; pf_left <= 3'd0; pf_goal <= 3'd1;
+            ost <= O_IDLE; o_is_src <= 1'b0; o_done_pend <= 1'b0; o_line <= 23'd0;
+            wl_beat <= 23'd0; wl_mask <= 8'd0; wl_data <= 64'd0;
+            fwd_valid <= 1'b0; fwd_beat <= 23'd0; fwd_data <= 64'd0;
+            pf_valid <= '0; pf_target <= 23'd0; pf_left <= 3'd0; pf_goal <= 3'd1;
             l2_data_q <= 64'd0; l2_tag_q <= '0;
-            l2_line_q <= 22'd0;
+            l2_line_q <= 23'd0;
             l2_init_idx <= '0; l2_init_done <= !L2_ENABLE;
             l2_hits <= 32'd0; l2_fills <= 32'd0;
             for (int p = 0; p < PF_DEPTH; p++) begin
-                pf_tag[p] <= 22'd0;
+                pf_tag[p] <= 23'd0;
                 pf_data[p] <= 64'd0;
             end
-            src_line_valid <= 1'b0; src_line_tag <= 22'd0; src_line_data <= 64'd0;
-            cg_line_valid <= 1'b0; cg_line_tag <= 22'd0; cg_line_data <= 64'd0;
+            src_line_valid <= 1'b0; src_line_tag <= 23'd0; src_line_data <= 64'd0;
+            cg_line_valid <= 1'b0; cg_line_tag <= 23'd0; cg_line_data <= 64'd0;
             tst_rd_req <= 1'b0; tst_wr_req <= 1'b0;
             src_done <= 1'b0; cg_done <= 1'b0;
         end else begin
@@ -604,31 +623,31 @@ module wolf_gfx_ddr_top #(
                         src_line_valid <= 1'b1;
                         src_line_tag <= pf_tag[src_pf_served_slot];
                         if (src_line_valid &&
-                            (pf_tag[src_pf_served_slot] == (src_line_tag + 22'd1))) begin
+                            (pf_tag[src_pf_served_slot] == beat_inc(src_line_tag, gfx64_on))) begin
                             pf_valid[src_pf_served_slot] <= 1'b0;
                             pf_goal <= pf_next_goal_w;
                             pf_left <= pf_refill_after_consume_w;
                         end else begin
                             pf_valid <= '0;
-                            pf_target <= pf_tag[src_pf_served_slot] + 22'd1;
+                            pf_target <= beat_inc(pf_tag[src_pf_served_slot], gfx64_on);
                             pf_left <= 3'd1;
                             pf_goal <= 3'd1;
                         end
                     end
                     else if (src_pend && !src_done) begin
-                        o_is_src <= 1'b1; o_line <= src_qaddr[24:3];
+                        o_is_src <= 1'b1; o_line <= src_qaddr[25:3];
                         if (pf_pend_hit_w) begin  // PROMOTE a prefetched line (no DDR3 read)
                             src_line_data <= pf_data[pf_pend_slot_w];
                             src_line_valid <= 1'b1;
                             src_line_tag <= pf_tag[pf_pend_slot_w];
                             if (src_line_valid &&
-                                (pf_tag[pf_pend_slot_w] == (src_line_tag + 22'd1))) begin
+                                (pf_tag[pf_pend_slot_w] == beat_inc(src_line_tag, gfx64_on))) begin
                                 pf_valid[pf_pend_slot_w] <= 1'b0;
                                 pf_goal <= pf_next_goal_w;
                                 pf_left <= pf_refill_after_consume_w;
                             end else begin
                                 pf_valid <= '0;
-                                pf_target <= src_qaddr[24:3] + 22'd1;
+                                pf_target <= beat_inc(src_qaddr[25:3], gfx64_on);
                                 pf_left <= 3'd1;
                                 pf_goal <= 3'd1;
                             end
@@ -637,7 +656,7 @@ module wolf_gfx_ddr_top #(
                             // Synchronous M10K lookup. src_qaddr is held while
                             // src_pend is set, so O_L2CHECK sees the matching
                             // registered tag/data one full cycle later.
-                            l2_line_q <= src_qaddr[24:3];
+                            l2_line_q <= src_qaddr[25:3];
                             l2_data_q <= l2_data[src_qaddr[3 +: L2_IW]];
                             l2_tag_q <= l2_tag[src_qaddr[3 +: L2_IW]];
                             ost <= O_L2CHECK;
@@ -645,7 +664,7 @@ module wolf_gfx_ddr_top #(
                     end
                     else if (cg_pend && !cg_done && cg_safe_w) begin
                         o_is_src <= 1'b0;
-                        o_line <= cg_addr[24:3];
+                        o_line <= cg_a[25:3];
                         ost <= O_RISSUE;
                     end
                     // Lowest priority: extend the sequential runway. Each
@@ -680,7 +699,7 @@ module wolf_gfx_ddr_top #(
                 O_FWR:  begin tst_wr_req <= 1'b1; ost <= O_FWW; end
                 O_L2CHECK: begin
                     if (l2_valid_q &&
-                        (l2_tag_q == l2_line_q[21:L2_IW])) begin
+                        (l2_tag_q == l2_line_q[22:L2_IW])) begin
                         src_line_data <= l2_data_q;
                         src_line_valid <= 1'b1;
                         src_line_tag <= l2_line_q;
@@ -703,14 +722,14 @@ module wolf_gfx_ddr_top #(
                         src_line_tag   <= o_line;
                         if (L2_ENABLE && l2_init_done) begin
                             l2_data[o_line[L2_IW-1:0]] <= tst_rdata;
-                            l2_tag[o_line[L2_IW-1:0]] <= o_line[21:L2_IW];
+                            l2_tag[o_line[L2_IW-1:0]] <= o_line[22:L2_IW];
                             l2_fills <= l2_fills + 32'd1;
                         end
                         // An uncached demand establishes a new sequential
                         // window; old prefetched lines belong to the preceding
                         // source run and must not consume runway slots.
                         pf_valid <= '0;
-                        pf_target <= o_line + 22'd1;
+                        pf_target <= beat_inc(o_line, gfx64_on);
                         pf_left <= 3'd1;
                         pf_goal <= 3'd1;
                     end else begin
@@ -748,7 +767,7 @@ module wolf_gfx_ddr_top #(
                 O_PWAIT:  if (tst_rd_valid) begin
                     if (L2_ENABLE && l2_init_done) begin
                         l2_data[pf_target[L2_IW-1:0]] <= tst_rdata;
-                        l2_tag[pf_target[L2_IW-1:0]] <= pf_target[21:L2_IW];
+                        l2_tag[pf_target[L2_IW-1:0]] <= pf_target[22:L2_IW];
                         l2_fills <= l2_fills + 32'd1;
                     end
                     // If a registered demand caught an already-issued
@@ -757,12 +776,12 @@ module wolf_gfx_ddr_top #(
                     // pf buffer first and promoted from O_IDLE next cycle;
                     // that rare bubble keeps live DMA address/tag logic out of
                     // this response register's enable path.
-                    if (src_pend && (src_qaddr[24:3] == pf_target)) begin
+                    if (src_pend && (src_qaddr[25:3] == pf_target)) begin
                         src_line_data <= tst_rdata;
                         src_line_valid <= 1'b1;
                         src_line_tag <= pf_target;
                         pf_valid <= '0;
-                        pf_target <= pf_target + 22'd1;
+                        pf_target <= beat_inc(pf_target, gfx64_on);
                         pf_left <= 3'd1;
                         pf_goal <= 3'd1;
                         o_is_src <= 1'b1;
@@ -772,7 +791,7 @@ module wolf_gfx_ddr_top #(
                         pf_data[pf_target[1:0]] <= tst_rdata;
                         pf_tag[pf_target[1:0]] <= pf_target;
                         pf_valid[pf_target[1:0]] <= 1'b1;
-                        pf_target <= pf_target + 22'd1;
+                        pf_target <= beat_inc(pf_target, gfx64_on);
                         if (pf_left != 3'd0) pf_left <= pf_left - 3'd1;
                         ost <= O_IDLE;
                     end
@@ -795,7 +814,7 @@ module wolf_gfx_ddr_top #(
     // beat. EVERYTHING is single-beat (burstcnt pinned 1) — see the line-size cab lesson.
     wire fsel = (ost == O_FRD) || (ost == O_FRDW) || (ost == O_FWR) || (ost == O_FWW);
     wire psel = (ost == O_PISSUE) || (ost == O_PWAIT);
-    assign tst_addr     = fsel ? {4'd0, wl_beat} : psel ? {4'd0, pf_target} : {4'd0, o_line};
+    assign tst_addr     = fsel ? ddr_beat(wl_beat) : psel ? ddr_beat(pf_target) : ddr_beat(o_line);
     assign tst_burstcnt = 8'd1;
     assign tst_wdata    = wl_data;
     assign dl_idle      = !wc_valid && (ost == O_IDLE) && !tst_busy

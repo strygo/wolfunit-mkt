@@ -113,6 +113,9 @@ module wolf_dma
 (
   input  logic        clk,
   input  logic        rst,           // sync, active-high
+  // 64 MiB graphics: a picture is skipped only at or past bit 0x2000_0000. Open (z) or 0 = the
+  // 32 MiB rule below (midtunit_v.cpp:757-762).
+  input  logic        gfx64_i,
 
   // CPU register interface (addr = CPU-visible dma_w/dma_r offset 0..15).
   input  logic        reg_we,
@@ -543,7 +546,8 @@ module wolf_dma
                         ? (gfxoff0 - 32'h0200_0000) : gfxoff0;      // :753-754 (inert on Wolf)
   wire [31:0] gfxoff2 = (gfxoff1 >= 32'hF800_0000)
                         ? (gfxoff1 - 32'hF800_0000) : gfxoff1;      // :755-756
-  wire        skipdma_w = (gfxoff2 >= 32'h1000_0000);               // :757-762
+  wire        gfx64_on  = (gfx64_i === 1'b1);
+  wire        skipdma_w = (gfxoff2[31:29] != 3'd0) || (gfxoff2[28] && !gfx64_on);   // :757-762 (>= 0x1000_0000; 0x2000_0000 when gfx64_on)
 
   // startskip/endskip split on command&0x40 (:787-796)
   wire [31:0] startskip_w = lrsplit_w ? {24'd0, s_lrskip[7:0]}  : 32'd0;            // :789 / :794
